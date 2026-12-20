@@ -7,8 +7,8 @@ android {
         applicationId "com.example.autobill"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,7 +16,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        // 固定的调试签名，保证 GitHub Actions 每次构建出来的 APK 签名一致，
+        // 新版本才能直接覆盖安装旧版本（否则必须卸载，本地账本会丢）。
+        debug {
+            storeFile file('autobill-debug.p12')
+            storePassword 'autobill123'
+            keyAlias 'autobill-debug'
+            keyPassword 'autobill123'
+            storeType 'PKCS12'
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

@@ -50,7 +50,7 @@
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             background-color: var(--bg-color);
             color: var(--text-main);
-            padding-bottom: 190px;
+            padding-bottom: 330px;
         }
         .header-card {
             background: linear-gradient(135deg, #4CAF50, #2E7D32);
@@ -630,20 +630,19 @@
             const platform = pkg === 'com.tencent.mm' ? '微信'
                 : (pkg === 'com.eg.android.AlipayGphone' ? '支付宝' : '其他');
 
-            // 同一内容 30 秒内只记一次（防止通知更新导致重复）
-            const signature = pkg + '|' + amount.toFixed(2) + '|' + text;
-            try {
-                const last = JSON.parse(localStorage.getItem('lastAutoBill') || 'null');
-                if (last && last.signature === signature && Date.now() - last.at < 30000) {
-                    return false;
-                }
-                localStorage.setItem('lastAutoBill', JSON.stringify({ signature: signature, at: Date.now() }));
-            } catch (e) {
-                // ignore storage errors
+            const nativeId = bill.id != null ? String(bill.id) : '';
+            const recordId = nativeId
+                ? ('auto-' + nativeId)
+                : ('auto-' + time + '-' + Math.random().toString(36).slice(2, 7));
+
+            // 原生层已经用通知 key+postTime 去重；这里按同一个 id 做幂等，
+            // 防止 WebView 在 ack 前被杀后重复补记，同时不会误删合法的同额账单。
+            if (nativeId && records.some(item => String(item.id) === recordId)) {
+                return false;
             }
 
             records.push({
-                id: 'auto-' + time + '-' + Math.random().toString(36).slice(2, 7),
+                id: recordId,
                 amount: Number(amount.toFixed(2)),
                 type: classifyAutoBill(text),
                 date: date,
@@ -659,6 +658,12 @@
         };
     </script>
     <!-- 自动记账入口 -->
+    <button class="auto-bill-capsule" id="appSettingsBtn" style="bottom: 280px; background: #607d8b;" onclick="openAutoBillAppSettings()">
+        📱 应用信息/自启动
+    </button>
+    <button class="auto-bill-capsule" id="keepAliveBtn" style="bottom: 220px; background: #ff9800;" onclick="setupKeepAlive()">
+        🔋 后台保活设置
+    </button>
     <button class="auto-bill-capsule" id="settingsBtn" style="bottom: 160px; background: #333;">
         🎨 设置主题色
     </button>

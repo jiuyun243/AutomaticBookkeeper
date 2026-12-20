@@ -23,7 +23,7 @@
     div.textContent = msg;
     Object.assign(div.style, {
       position: 'fixed',
-      bottom: '230px',
+      bottom: '360px',
       left: '50%',
       transform: 'translateX(-50%)',
       background: 'rgba(0,0,0,0.82)',
@@ -45,7 +45,7 @@
    * 所以即使 App 在后台被回收，下次打开也能补记，不会丢单。
    */
   async function pullBills() {
-    if (!BillListener || typeof BillListener.drainBills !== 'function') {
+    if (!BillListener || typeof BillListener.getPendingBills !== 'function') {
       return;
     }
     if (pulling) {
@@ -54,13 +54,24 @@
     }
     pulling = true;
     try {
-      const result = await BillListener.drainBills();
+      const result = await BillListener.getPendingBills();
       const bills = result && Array.isArray(result.bills) ? result.bills : [];
-      bills.forEach(function (bill) {
-        if (typeof window.addAutoBill === 'function') {
-          window.addAutoBill(bill);
+      const idsToAck = [];
+      for (const bill of bills) {
+        try {
+          if (typeof window.addAutoBill === 'function') {
+            window.addAutoBill(bill);
+          }
+          if (bill && bill.id != null) {
+            idsToAck.push(String(bill.id));
+          }
+        } catch (err) {
+          console.warn('写入账单失败，稍后重试', bill && bill.id, err);
         }
-      });
+      }
+      if (idsToAck.length > 0 && typeof BillListener.ackBills === 'function') {
+        await BillListener.ackBills({ ids: idsToAck });
+      }
     } catch (err) {
       console.warn('读取待入账账单失败', err);
     } finally {
@@ -69,6 +80,37 @@
         pullAgain = false;
         pullBills();
       }
+    }
+  }
+
+  /**
+   * 逐个请求通知权限、电池优化白名单。都是系统弹窗，由用户确认，不会静默提权。
+   * 这些权限只影响后台存活和保活通知显示，不会影响账本数据本身。
+   */
+  async function requestBackgroundReliability() {
+    if (!isNative || !BillListener) {
+      return;
+    }
+
+    try {
+      if (typeof BillListener.requestNotificationPermission === 'function') {
+        await BillListener.requestNotificationPermission();
+      }
+    } catch (err) {
+      console.warn('请求通知权限失败', err);
+    }
+
+    try {
+      if (typeof BillListener.requestIgnoreBatteryOptimizations === 'function') {
+        const result = await BillListener.requestIgnoreBatteryOptimizations();
+        if (result && result.ignoring) {
+          window.showToast('已加入电池优化白名单');
+        } else {
+          window.showToast('如弹出电池优化提示，请允许 AutoBill 后台运行');
+        }
+      }
+    } catch (err) {
+      console.warn('请求电池优化白名单失败', err);
     }
   }
 
@@ -84,17 +126,69 @@
       lastKnownEnabled = enabled;
 
       if (enabled) {
-        // 只是请求系统重新绑定，不会再启动任何前台服务
+        // 启动前台保活服务并请求系统重新绑定通知监听
         await BillListener.start();
         await pullBills();
         if (justEnabled) {
-          window.showToast('自动记账已开启，正在监听支付通知');
+          window.showToast('自动记账已开启，后台保活中');
+        }
+
+        // 升级/首次启动时自动申请一次后台保活相关权限；之后可用专用按钮重试
+        if (justEnabled || !localStorage.getItem('backgroundPermissionsAsked')) {
+          localStorage.setItem('backgroundPermissionsAsked', '1');
+          requestBackgroundReliability();
+        }
+      } else {
+        // 通知使用权被关闭时，顺便停掉保活前台服务
+        try {
+          if (typeof BillListener.stop === 'function') {
+            await BillListener.stop();
+          }
+        } catch (err) {
+          console.warn('停止保活服务失败', err);
         }
       }
     } catch (err) {
       console.warn('检查通知使用权失败', err);
     }
   }
+
+  /** “后台保活设置”按钮：重新请求通知权限、电池优化白名单并确保保活服务启动。 */
+  window.setupKeepAlive = async function () {
+    if (!isNative || !BillListener) {
+      alert('后台保活设置需要在安卓手机上使用哦！');
+      return;
+    }
+    try {
+      const current = await BillListener.isEnabled();
+      if (!current || !current.enabled) {
+        alert('请先点击“开启自动记账”并授予通知使用权，再设置后台保活。');
+        return;
+      }
+      await BillListener.start();
+    } catch (err) {
+      console.warn('启动保活服务失败', err);
+    }
+    await requestBackgroundReliability();
+    window.showToast('请在弹出的系统窗口中允许后台运行；如仍被清理，请在应用信息中开启自启动');
+  };
+
+  /** 打开应用信息页，方便在国产 ROM 中开启自启动/后台运行。 */
+  window.openAutoBillAppSettings = async function () {
+    if (!isNative || !BillListener) {
+      alert('请在系统设置 → 应用 → AutoBill 中开启自启动/后台运行');
+      return;
+    }
+    try {
+      if (typeof BillListener.openAppSettings === 'function') {
+        await BillListener.openAppSettings();
+      } else {
+        alert('请手动打开 系统设置 → 应用 → AutoBill');
+      }
+    } catch (err) {
+      alert('请手动打开 系统设置 → 应用 → AutoBill');
+    }
+  };
 
   /** “开启自动记账”按钮：未授权时跳到系统设置，已授权时立即开始监听。 */
   window.setupAutoBill = async function () {
@@ -111,7 +205,9 @@
           return;
         }
         await pullBills();
-        window.showToast('自动记账已开启，正在监听支付通知');
+        window.showToast('自动记账已开启，后台保活中');
+        localStorage.setItem('backgroundPermissionsAsked', '1');
+        requestBackgroundReliability();
       } else {
         lastKnownEnabled = false;
         await BillListener.openNotificationSettings();

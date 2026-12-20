@@ -4,6 +4,13 @@
     <!-- 加载本地页面及 CDN 上的 ECharts / SheetJS / FontAwesome 需要网络 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- 后台保活：前台服务 + 电池优化白名单 + 开机自启 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -12,7 +19,7 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
-        <!-- 通知监听服务必须由系统绑定；不要用 startForegroundService 启动它 -->
+        <!-- 通知监听服务必须由系统绑定；不要用 startService 启动它 -->
         <service
             android:name="com.example.autobill.BillListenerPlugin$BillService"
             android:label="@string/auto_bill_service"
@@ -22,6 +29,28 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- 前台保活服务：只负责让进程不被划掉后台时杀掉 -->
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the notification listener process alive for automatic bookkeeping." />
+        </service>
+
+        <!-- 开机 / 升级后重新拉起保活服务 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <activity
             android:name=".MainActivity"

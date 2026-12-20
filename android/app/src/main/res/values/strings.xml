@@ -5,4 +5,8 @@
     <string name="package_name">com.example.autobill</string>
     <string name="custom_url_scheme">com.example.autobill</string>
     <string name="auto_bill_service">自动记账服务</string>
+    <string name="keepalive_channel_name">自动记账后台服务</string>
+    <string name="keepalive_channel_description">保持通知监听服务运行，以便自动记录微信/支付宝付款</string>
+    <string name="keepalive_title">AutoBill 自动记账运行中</string>
+    <string name="keepalive_text">正在监听微信 / 支付宝支付通知</string>
 </resources>
