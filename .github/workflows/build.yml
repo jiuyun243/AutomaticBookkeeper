@@ -37,21 +37,19 @@ jobs:
           distribution: "temurin"
           cache: "gradle"
 
-      # 4. 准备 Android SDK (compileSdk 36)
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      # 5. 安装依赖（严格按 package-lock.json）
+      # 4. 安装依赖（严格按 package-lock.json）
+      #    ubuntu-latest 已预装 Android SDK (compileSdk 36) 并设置 ANDROID_HOME，
+      #    无需再执行 android-actions/setup-android（它安装旧版 tools 包会失败）
       - name: Install Dependencies
         run: npm ci
 
-      # 6. 同步网页资源到 Android 工程
+      # 5. 同步网页资源到 Android 工程
       - name: Sync Capacitor
         run: |
           test -f www/index.html
           npx cap sync android
 
-      # 7. 构建 APK
+      # 6. 构建 APK
       - name: Build with Gradle
         run: |
           chmod +x android/gradlew
@@ -63,7 +61,7 @@ jobs:
           ls -lh android/app/build/outputs/apk/debug/app-debug.apk
           test -s android/app/build/outputs/apk/debug/app-debug.apk
 
-      # 8. 上传 Actions 产物
+      # 7. 上传 Actions 产物
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -72,7 +70,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # 9. 同时发布到 Releases，方便直接免登录下载 APK
+      # 8. 同时发布到 Releases，方便直接免登录下载 APK
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
