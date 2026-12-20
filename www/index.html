@@ -1,20 +1,18 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-</button>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>极简记账 Pro - 进阶版</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script type="module" src="auto.js"></script>
     <style>
         /* 自动记账悬浮胶囊样式 */
 .auto-bill-capsule {
     position: fixed;
-    bottom: 30px;
-    right: 30px;
+    bottom: 100px;
+    right: 20px;
     background: linear-gradient(135deg, #07c160, #05a34e); /* 配合你的绿色主题 */
     color: white;
     padding: 12px 24px;
@@ -52,7 +50,7 @@
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             background-color: var(--bg-color);
             color: var(--text-main);
-            padding-bottom: 90px;
+            padding-bottom: 190px;
         }
         .header-card {
             background: linear-gradient(135deg, #4CAF50, #2E7D32);
@@ -151,6 +149,7 @@
         .record-right { text-align: right; display: flex; align-items: center; gap: 8px; }
         .record-amount { font-weight: bold; font-size: 15px; display: block; margin-bottom: 3px; }
         .record-amount.expense { color: var(--text-main); }
+        .record-amount.income { color: #07c160; }
         .btn-delete {
             background: none; border: none; color: #ddd; font-size: 15px; cursor: pointer; padding: 4px;
         }
@@ -327,8 +326,66 @@
     </div>
 
     <script>
-        let records = JSON.parse(localStorage.getItem('myAccountRecords')) || [];
-        
+        const STORAGE_KEY = 'myAccountRecords';
+        let records = loadRecords();
+
+        // 把 '2026/10/10'、'2026-10-10'、时间戳统一成 'YYYY-MM-DD'
+        function normalizeDate(value) {
+            if (!value) return '';
+            if (typeof value === 'number') return formatDateISO(new Date(value));
+            const str = String(value).trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+            const m = str.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/);
+            if (m) {
+                return m[1] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[3]).padStart(2, '0');
+            }
+            const d = new Date(str);
+            return isNaN(d.getTime()) ? '' : formatDateISO(d);
+        }
+
+        function safeNumber(value) {
+            const n = parseFloat(value);
+            return isFinite(n) ? n : 0;
+        }
+
+        function loadRecords() {
+            let stored = [];
+            try {
+                stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+            } catch (e) {
+                stored = [];
+            }
+            if (!Array.isArray(stored)) stored = [];
+
+            // 兼容旧版 auto.js 使用的 accountRecords 存储键，避免历史自动账单丢失
+            try {
+                const legacy = JSON.parse(localStorage.getItem('accountRecords') || '[]');
+                if (Array.isArray(legacy) && legacy.length) {
+                    const ids = new Set(stored.map(r => String(r.id)));
+                    legacy.forEach((r, i) => {
+                        if (!r || ids.has(String(r.id))) return;
+                        stored.push({
+                            id: r.id != null ? r.id : ('legacy-' + Date.now() + '-' + i),
+                            amount: safeNumber(r.amount),
+                            type: r.type || '其他',
+                            date: normalizeDate(r.date),
+                            remark: String(r.remark || '').replace(/^(微信|支付宝)自动\s*\|\s*/, ''),
+                            isIncome: !!r.isIncome
+                        });
+                    });
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+                    localStorage.removeItem('accountRecords');
+                }
+            } catch (e) {
+                // ignore broken legacy data
+            }
+            return stored;
+        }
+
+        function persistRecords() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+        }
+
         const iconMap = {
             '餐饮': 'fa-utensils', '交通': 'fa-bus', '购物': 'fa-bag-shopping',
             '娱乐': 'fa-gamepad', '居住': 'fa-house', '其他': 'fa-receipt'
@@ -347,8 +404,8 @@
         }
 
         function formatDateDisplay(d) {
-            const parts = d.split('-');
-            return parts[0] + '/' + parts[1] + '/' + parts[2];
+            const iso = normalizeDate(d);
+            return iso ? iso.replace(/-/g, '/') : (d || '');
         }
 
         window.onload = function() {
@@ -363,7 +420,8 @@
             if (!startStr && !endStr) return records.slice();
             
             return records.filter(item => {
-                const itemDate = formatDateISO(new Date(item.date));
+                const itemDate = normalizeDate(item.date);
+                if (!itemDate) return true; // 无日期的旧数据仍显示，避免数据“消失”
                 if (startStr && itemDate < startStr) return false;
                 if (endStr && itemDate > endStr) return false;
                 return true;
@@ -382,12 +440,14 @@
         }
 
         function updateStats(filtered) {
+            // 统计口径只算支出，收入记录仍保留在明细中
+            const expenses = filtered.filter(item => !item.isIncome);
             let total = 0;
-            filtered.forEach(item => total += parseFloat(item.amount));
-            
+            expenses.forEach(item => total += safeNumber(item.amount));
+
             document.getElementById('total-display').innerText = '¥ ' + total.toFixed(2);
             document.getElementById('today-expense').innerText = '¥' + total.toFixed(0);
-            document.getElementById('today-count').innerText = filtered.length;
+            document.getElementById('today-count').innerText = expenses.length;
 
             // 计算日均
             const startStr = document.getElementById('filter-start').value;
@@ -404,6 +464,12 @@
             document.getElementById('list-title-text').innerText = startDisplay + ' ~ ' + endDisplay + ' 明细';
         }
 
+        function escapeHtml(value) {
+            return String(value == null ? '' : value)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
         function renderList(filtered) {
             const listEl = document.getElementById('record-list');
             listEl.innerHTML = '';
@@ -412,20 +478,22 @@
                 return;
             }
 
-            filtered.slice().reverse().forEach((item, index) => {
+            filtered.slice().reverse().forEach(item => {
                 const realIndex = records.indexOf(item);
                 const div = document.createElement('div');
+                const isIncome = !!item.isIncome;
+                const amount = safeNumber(item.amount).toFixed(2);
                 div.className = 'record-item';
                 div.innerHTML = `
                     <div class="record-left">
                         <div class="icon-box"><i class="fa-solid ${iconMap[item.type] || 'fa-circle'}"></i></div>
                         <div class="record-info">
-                            <h4>${item.type} ${item.remark ? '· ' + item.remark : ''}</h4>
-                            <p>${item.date}</p>
+                            <h4>${escapeHtml(item.type)} ${item.remark ? '· ' + escapeHtml(item.remark) : ''}</h4>
+                            <p>${escapeHtml(formatDateDisplay(item.date))}</p>
                         </div>
                     </div>
                     <div class="record-right">
-                        <span class="record-amount expense">- ¥${parseFloat(item.amount).toFixed(2)}</span>
+                        <span class="record-amount ${isIncome ? 'income' : 'expense'}">${isIncome ? '+' : '-'} ¥${amount}</span>
                         <button class="btn-delete" onclick="deleteRecord(${realIndex})"><i class="fa-solid fa-trash-can"></i></button>
                     </div>
                 `;
@@ -434,11 +502,12 @@
         }
 
         function updateChart(filtered) {
+            if (typeof echarts === 'undefined') return;
             const chartDom = document.getElementById('chart-container');
-            const myChart = echarts.init(chartDom);
+            const myChart = echarts.getInstanceByDom(chartDom) || echarts.init(chartDom);
             const typeData = {};
-            filtered.forEach(item => {
-                typeData[item.type] = (typeData[item.type] || 0) + parseFloat(item.amount);
+            filtered.filter(item => !item.isIncome).forEach(item => {
+                typeData[item.type] = (typeData[item.type] || 0) + safeNumber(item.amount);
             });
             const pieData = Object.keys(typeData).map(key => ({ value: typeData[key], name: key }));
             const option = {
@@ -464,20 +533,21 @@
         function closeModal() { document.getElementById('add-modal').style.display = 'none'; }
 
         function saveRecord() {
-            const amount = document.getElementById('input-amount').value;
+            const amount = parseFloat(document.getElementById('input-amount').value);
             const type = document.getElementById('input-type').value;
             const dateVal = document.getElementById('input-date').value;
             const remark = document.getElementById('input-remark').value;
-            if (!amount) return alert('请输入金额');
-            
+            if (!isFinite(amount) || amount <= 0) return alert('请输入正确的金额');
+
             records.push({
                 id: Date.now(),
                 amount: amount,
                 type: type,
-                date: dateVal ? formatDateDisplay(dateVal) : new Date().toLocaleDateString(),
-                remark: remark || ''
+                date: dateVal || formatDateISO(new Date()),
+                remark: remark || '',
+                isIncome: false
             });
-            localStorage.setItem('myAccountRecords', JSON.stringify(records));
+            persistRecords();
             renderAll();
             closeModal();
         }
@@ -485,7 +555,7 @@
         function deleteRecord(index) {
             if (confirm('确定要删除这条记录吗？')) {
                 records.splice(index, 1);
-                localStorage.setItem('myAccountRecords', JSON.stringify(records));
+                persistRecords();
                 renderAll();
             }
         }
@@ -515,11 +585,15 @@
                 return alert('请至少选择一列导出！');
             }
 
+            if (typeof XLSX === 'undefined') {
+                return alert('导出组件未加载成功，请检查网络后重试');
+            }
+
             const data = filtered.map(item => {
                 const row = {};
-                if (showDate) row["日期"] = item.date;
-                if (showType) row["类别"] = item.type;
-                if (showAmount) row["金额"] = parseFloat(item.amount);
+                if (showDate) row["日期"] = formatDateDisplay(item.date);
+                if (showType) row["类别"] = item.type + (item.isIncome ? '（收入）' : '');
+                if (showAmount) row["金额"] = safeNumber(item.amount);
                 if (showRemark) row["备注"] = item.remark || '';
                 return row;
             });
@@ -532,22 +606,68 @@
             document.getElementById('export-panel').classList.remove('show');
             alert('导出成功！已保存为 ' + filename + '.xlsx');
         }
+
+        // ---------- 自动记账：由 auto.js 从原生层取出账单后调用 ----------
+        function classifyAutoBill(text) {
+            if (/餐|饭|面|饺|咖啡|奶茶|美团|饿了么/.test(text)) return '餐饮';
+            if (/地铁|公交|打车|滴滴|加油|停车|高铁|机票/.test(text)) return '交通';
+            if (/超市|便利店|淘宝|京东|拼多多|商城|购买/.test(text)) return '购物';
+            if (/电影|游戏|门票|KTV|会员/.test(text)) return '娱乐';
+            if (/房租|水费|电费|燃气|物业|话费|宽带/.test(text)) return '居住';
+            return '其他';
+        }
+
+        window.addAutoBill = function (bill) {
+            if (!bill) return false;
+            const amount = safeNumber(bill.amount);
+            if (!isFinite(amount) || amount <= 0) return false;
+
+            const pkg = String(bill.pkg || '');
+            const text = String(bill.text || '');
+            const time = Number(bill.timestamp) || Date.now();
+            const date = formatDateISO(new Date(time));
+            const isIncome = /收入|收款|到账|退款|转入/.test(text);
+            const platform = pkg === 'com.tencent.mm' ? '微信'
+                : (pkg === 'com.eg.android.AlipayGphone' ? '支付宝' : '其他');
+
+            // 同一内容 30 秒内只记一次（防止通知更新导致重复）
+            const signature = pkg + '|' + amount.toFixed(2) + '|' + text;
+            try {
+                const last = JSON.parse(localStorage.getItem('lastAutoBill') || 'null');
+                if (last && last.signature === signature && Date.now() - last.at < 30000) {
+                    return false;
+                }
+                localStorage.setItem('lastAutoBill', JSON.stringify({ signature: signature, at: Date.now() }));
+            } catch (e) {
+                // ignore storage errors
+            }
+
+            records.push({
+                id: 'auto-' + time + '-' + Math.random().toString(36).slice(2, 7),
+                amount: Number(amount.toFixed(2)),
+                type: classifyAutoBill(text),
+                date: date,
+                remark: platform + '自动' + (text ? ' | ' + text.substring(0, 20) : ''),
+                isIncome: isIncome
+            });
+            persistRecords();
+            renderAll();
+            if (typeof window.showToast === 'function') {
+                window.showToast('自动记账成功：' + (isIncome ? '收入' : '支出') + ' ¥' + amount.toFixed(2));
+            }
+            return true;
+        };
     </script>
-    <!-- 自动记账悬浮按钮 -->
-<button class="auto-bill-capsule" onclick="enableAutoBill(); setTimeout(startAutoBillService, 3000);">
-    <span>🤖</span> 开启自动记账
-</button>
-<!-- 1. 隐藏的颜色选择器 -->
-<input type="color" id="colorPicker" style="display:none;" value="#07c160">
+    <!-- 自动记账入口 -->
+    <button class="auto-bill-capsule" id="settingsBtn" style="bottom: 160px; background: #333;">
+        🎨 设置主题色
+    </button>
+    <button class="auto-bill-capsule" id="autoBillBtn" onclick="setupAutoBill()">
+        <span>🤖</span> 开启自动记账
+    </button>
+    <input type="color" id="colorPicker" style="display:none;" value="#07c160">
 
-<!-- 2. 设置按钮（放在悬浮胶囊旁边或作为菜单项） -->
-<button class="auto-bill-capsule" id="settingsBtn" style="bottom: 90px; background: #333;">
-    🎨 设置主题色
-</button>
-
-<!-- 3. 原来的自动记账按钮（去掉内联样式，改用 ID 控制） -->
-<button class="auto-bill-capsule" id="autoBillBtn" onclick="enableAutoBill(); setTimeout(startAutoBillService, 3000);">
-    <span>🤖</span> 开启自动记账
-</button>
+    <!-- 放在最后加载：此时 DOM 已就绪，且不会因裸 import 导致脚本整体失败 -->
+    <script src="auto.js"></script>
 </body>
 </html>

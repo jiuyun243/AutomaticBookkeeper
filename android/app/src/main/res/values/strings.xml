@@ -4,4 +4,5 @@
     <string name="title_activity_main">AutoBill</string>
     <string name="package_name">com.example.autobill</string>
     <string name="custom_url_scheme">com.example.autobill</string>
+    <string name="auto_bill_service">自动记账服务</string>
 </resources>
